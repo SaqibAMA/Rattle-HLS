@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+video=$(realpath "$1")
+port=${2:-8080}
+name=$(basename "$video")
+exec docker run --rm --platform linux/amd64 -p "$port:$port" \
+  -v "$video:/video/$name:ro" rattle-hls "/video/$name" "$port"

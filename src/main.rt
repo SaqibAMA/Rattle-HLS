@@ -1,0 +1,115 @@
+#![dialect(Rust)]
+
+use std::env;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::net::{TcpListener, TcpStream};
+use std::process::ExitCode;
+use std::thread;
+
+fn content_type(path: &[u8]) -> &'static str {
+    if path.ends_with(b".m3u8") {
+        "application/vnd.apple.mpegurl"
+    } else if path.ends_with(b".ts") {
+        "video/mp2t"
+    } else if path.ends_with(b".m4s") || path.ends_with(b".mp4") {
+        "video/mp4"
+    } else if path.ends_with(b".html") {
+        "text/html"
+    } else if path.ends_with(b".js") {
+        "text/javascript"
+    } else {
+        "application/octet-stream"
+    }
+}
+
+fn has_dotdot(path: &[u8]) -> bool {
+    let mut i = 0;
+    while i + 1 < path.len() {
+        if path[i] == b'.' && path[i + 1] == b'.' {
+            return true;
+        }
+        i += 1;
+    }
+    false
+}
+
+fn reply(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> io::Result<()> {
+    let mut head = String::new();
+    head.push_str("HTTP/1.1 ");
+    head.push_str(status);
+    head.push_str("\r\nContent-Type: ");
+    head.push_str(kind);
+    head.push_str("\r\nContent-Length: ");
+    head.push_str(&body.len().to_string());
+    head.push_str("\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(body)?;
+    Ok(())
+}
+
+fn read_head(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
+    let mut head = Vec::new();
+    let mut chunk = [0u8; 1024];
+    while head.len() < 16384 && !head.ends_with(b"\r\n\r\n") {
+        let n = stream.read(&mut chunk)?;
+        if n == 0 {
+            break;
+        }
+        head.extend_from_slice(&chunk[..n]);
+        if head.windows(4).any(|w| w == b"\r\n\r\n") {
+            break;
+        }
+    }
+    Ok(head)
+}
+
+fn handle(mut stream: TcpStream, root: &str) -> io::Result<()> {
+    let head = read_head(&mut stream)?;
+    if !head.starts_with(b"GET ") {
+        return reply(&mut stream, "405 Method Not Allowed", "text/plain", b"method not allowed\n");
+    }
+    let rest = &head[4..];
+    let mut end = 0;
+    while end < rest.len() && rest[end] != b' ' && rest[end] != b'?' && rest[end] != b'\r' {
+        end += 1;
+    }
+    let mut path = &rest[..end];
+    if path.len() == 0 || path[0] != b'/' || has_dotdot(path) {
+        return reply(&mut stream, "400 Bad Request", "text/plain", b"bad request\n");
+    }
+    if path == b"/" {
+        path = b"/index.html";
+    }
+    let mut file = String::from(root);
+    match std::str::from_utf8(path) {
+        Ok(text) => file.push_str(text),
+        Err(_) => return reply(&mut stream, "400 Bad Request", "text/plain", b"bad request\n"),
+    }
+    match fs::read(file) {
+        Ok(body) => reply(&mut stream, "200 OK", content_type(path), &body),
+        Err(_) => reply(&mut stream, "404 Not Found", "text/plain", b"not found\n"),
+    }
+}
+
+fn main() -> io::Result<ExitCode> {
+    let args: Vec<String> = env::try_args().unwrap().collect();
+    if args.len() < 2 {
+        io::stderr().write_all(b"usage: hls_server <dir> [port]\n")?;
+        return Ok(ExitCode::FAILURE);
+    }
+    let mut root = args[1].clone();
+    while root.len() > 1 && root.ends_with('/') {
+        root.pop();
+    }
+    let port: u16 = if args.len() > 2 { args[2].parse().unwrap() } else { 8080 };
+    let listener = TcpListener::bind(("0.0.0.0", port))?;
+    for stream in listener.incoming() {
+        let stream = stream?;
+        let root = root.clone();
+        thread::spawn_detached(move || {
+            let _ = handle(stream, &root);
+        });
+    }
+    Ok(ExitCode::SUCCESS)
+}
