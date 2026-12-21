@@ -3,7 +3,7 @@
 use std::env;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::net::{TcpListener, TcpStream};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::process::ExitCode;
 use std::thread;
 
@@ -34,6 +34,23 @@ fn has_dotdot(path: &[u8]) -> bool {
     false
 }
 
+fn push_number(text: &mut String, mut number: usize) {
+    let mut digits = [0u8; 20];
+    let mut count = 0;
+    loop {
+        digits[count] = b'0' + (number % 10) as u8;
+        count += 1;
+        number /= 10;
+        if number == 0 {
+            break;
+        }
+    }
+    while count > 0 {
+        count -= 1;
+        text.push(digits[count] as char);
+    }
+}
+
 fn reply(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> io::Result<()> {
     let mut head = String::new();
     head.push_str("HTTP/1.1 ");
@@ -41,7 +58,7 @@ fn reply(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> io::R
     head.push_str("\r\nContent-Type: ");
     head.push_str(kind);
     head.push_str("\r\nContent-Length: ");
-    head.push_str(&body.len().to_string());
+    push_number(&mut head, body.len());
     head.push_str("\r\nAccess-Control-Allow-Origin: *\r\nConnection: close\r\n\r\n");
     stream.write_all(head.as_bytes())?;
     stream.write_all(body)?;
@@ -57,9 +74,6 @@ fn read_head(stream: &mut TcpStream) -> io::Result<Vec<u8>> {
             break;
         }
         head.extend_from_slice(&chunk[..n]);
-        if head.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
     }
     Ok(head)
 }
@@ -92,18 +106,25 @@ fn handle(mut stream: TcpStream, root: &str) -> io::Result<()> {
     }
 }
 
-fn main() -> io::Result<ExitCode> {
-    let args: Vec<String> = env::try_args().unwrap().collect();
-    if args.len() < 2 {
+fn serve() -> io::Result<ExitCode> {
+    let mut args = env::args();
+    args.next();
+    let Some(first) = args.next() else {
         io::stderr().write_all(b"usage: hls_server <dir> [port]\n")?;
         return Ok(ExitCode::FAILURE);
-    }
-    let mut root = args[1].clone();
+    };
+    let mut root = first;
     while root.len() > 1 && root.ends_with('/') {
         root.pop();
     }
-    let port: u16 = if args.len() > 2 { args[2].parse().unwrap() } else { 8080 };
-    let listener = TcpListener::bind(("0.0.0.0", port))?;
+    let mut port: u16 = 8080;
+    if let Some(text) = args.next() {
+        port = 0;
+        for byte in text.bytes() {
+            port = port * 10 + (byte - b'0') as u16;
+        }
+    }
+    let listener = TcpListener::bind((Ipv4Addr::UNSPECIFIED, port))?;
     for stream in listener.incoming() {
         let stream = stream?;
         let root = root.clone();
@@ -112,4 +133,11 @@ fn main() -> io::Result<ExitCode> {
         });
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn main() -> ExitCode {
+    match serve() {
+        Ok(code) => code,
+        Err(_) => ExitCode::FAILURE,
+    }
 }
