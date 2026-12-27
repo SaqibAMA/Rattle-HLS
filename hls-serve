@@ -1,7 +1,11 @@
 #!/bin/bash
 set -euo pipefail
-video=$(realpath "$1")
 port=${2:-8080}
+if (($# < 1)) || ! [[ $port =~ ^[0-9]{1,5}$ ]] || ((10#$port < 1 || 10#$port > 65535)); then
+  echo "usage: hls-serve <video> [port]" >&2
+  exit 1
+fi
+video=$(realpath "$1")
 name=$(basename "$video")
-exec docker run --rm --platform linux/amd64 -p "$port:$port" \
+exec docker run --rm --init --platform linux/amd64 -p "127.0.0.1:$port:$port" \
   -v "$video:/video/$name:ro" rattle-hls "/video/$name" "$port"

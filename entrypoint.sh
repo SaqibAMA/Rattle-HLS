@@ -1,5 +1,5 @@
 #!/bin/sh
-set -eu
+set -euf
 video=$1
 port=${2:-8080}
 out=$(mktemp -d)
@@ -7,7 +7,7 @@ out=$(mktemp -d)
 vcodec=$(ffprobe -v error -select_streams v:0 -show_entries stream=codec_name -of csv=p=0 "$video")
 acodec=$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$video" || true)
 
-if [ "$vcodec" = h264 ]; then vopts="-c:v copy"; else vopts="-c:v libx264 -preset veryfast -pix_fmt yuv420p"; fi
+if [ "$vcodec" = h264 ]; then vopts="-c:v copy"; else vopts="-c:v libx264 -preset veryfast -pix_fmt yuv420p -force_key_frames expr:gte(t,n_forced*4)"; fi
 if [ -z "$acodec" ]; then aopts="-an"; elif [ "$acodec" = aac ]; then aopts="-c:a copy"; else aopts="-c:a aac"; fi
 
 ffmpeg -v error -y -i "$video" -map 0:v:0 -map '0:a:0?' $vopts $aopts \

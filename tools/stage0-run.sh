@@ -2,6 +2,7 @@
 set -euo pipefail
 [ -d /work/src ] || cp -a /src /work/src
 mkdir -p /work/hls/src
+cmp -s /hls/src/main.rt /work/hls/src/main.rt || rm -rf /work/stage0work
 cp /hls/src/main.rt /work/hls/src/main.rt
 L=/work/src/rattle/library
 cat > /work/crates <<LIST
